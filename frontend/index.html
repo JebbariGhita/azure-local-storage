@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Azure Local Storage</title>
+<style>
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #f0f5fb;
+    color: #172b4d;
+}
+header {
+    background: #102c4c;
+    color: white;
+    padding: 25px 8%;
+}
+header h1 { margin: 0; }
+header p { color: #b9d7f5; }
+main { max-width: 1100px; margin: 30px auto; padding: 20px; }
+.card {
+    background: white;
+    padding: 25px;
+    margin-bottom: 20px;
+    border-radius: 12px;
+    box-shadow: 0 4px 18px #102c4c12;
+}
+input, button {
+    padding: 12px;
+    border-radius: 7px;
+    font-size: 14px;
+    margin: 5px 0;
+}
+input { border: 1px solid #ccd6e0; max-width: 100%; }
+button {
+    background: #0078d4;
+    color: white;
+    border: none;
+    cursor: pointer;
+    margin-right: 6px;
+}
+button:hover { background: #005a9e; }
+.danger { background: #c0392b; }
+.danger:hover { background: #922b21; }
+.sas { background: #16805d; }
+table { width: 100%; border-collapse: collapse; }
+th, td {
+    padding: 14px;
+    text-align: left;
+    border-bottom: 1px solid #e1e8ef;
+    overflow-wrap: anywhere;
+}
+th { background: #edf5fc; }
+#message { color: #16805d; overflow-wrap: anywhere; }
+#lien { overflow-wrap: anywhere; }
+.table-wrap { overflow-x: auto; }
+footer { text-align: center; color: #62748a; padding: 20px; }
+</style>
+</head>
+<body>
+
+<header>
+    <h1>☁ Azure Local Storage</h1>
+    <p>Plateforme de stockage Cloud • ENSA Tanger</p>
+</header>
+
+<main>
+    <section class="card">
+        <h2>Conteneur de stockage</h2>
+        <input id="container" value="uploads"
+               placeholder="Nom du conteneur">
+        <button onclick="creer()">Créer le conteneur</button>
+        <button onclick="lister()">Afficher les fichiers</button>
+    </section>
+
+    <section class="card">
+        <h2>Envoyer un fichier</h2>
+        <input type="file" id="file">
+        <button onclick="upload()">Uploader</button>
+        <p id="message" role="status"></p>
+        <a id="lien" target="_blank" rel="noopener noreferrer"></a>
+    </section>
+
+    <section class="card">
+        <h2>Mes fichiers — <span id="total">0</span></h2>
+        <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Nom du fichier</th>
+                    <th>Taille</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="liste"></tbody>
+        </table>
+        </div>
+    </section>
+</main>
+
+<footer>Projet Cloud Computing — Jebbari Ghita</footer>
+
+<script>
+const API = '/api';
+const container = () =>
+    encodeURIComponent(document.getElementById('container').value.trim());
+
+function message(text, erreur = false) {
+    const zone = document.getElementById('message');
+    zone.textContent = text;
+    zone.style.color = erreur ? '#c0392b' : '#16805d';
+}
+
+async function requete(url, options = {}) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.erreur || 'Erreur API');
+    return data;
+}
+
+async function creer() {
+    try {
+        const data = await requete(
+            API + '/container?name=' + container(),
+            { method: 'POST' }
+        );
+        message(data.message);
+        await lister();
+    } catch(e) { message(e.message, true); }
+}
+
+async function upload() {
+    const fichier = document.getElementById('file').files[0];
+    if (!fichier) return message('Choisissez un fichier.', true);
+
+    try {
+        const form = new FormData();
+        form.append('file', fichier);
+
+        const data = await requete(
+            API + '/upload?container=' + container(),
+            { method: 'POST', body: form }
+        );
+
+        message(data.message);
+        await lister();
+    } catch(e) { message(e.message, true); }
+}
+
+function bouton(texte, classe, action) {
+    const b = document.createElement('button');
+    b.textContent = texte;
+    b.className = classe;
+    b.onclick = action;
+    return b;
+}
+
+async function lister() {
+    try {
+        const cible = container();
+        const data = await requete(API + '/list?container=' + cible);
+        const liste = document.getElementById('liste');
+        liste.replaceChildren();
+        document.getElementById('total').textContent = data.total;
+
+        for (const fichier of data.fichiers) {
+            const ligne = liste.insertRow();
+            ligne.insertCell().textContent = fichier.nom;
+            ligne.insertCell().textContent = fichier.taille + ' octets';
+
+            const actions = ligne.insertCell();
+            const params = '?container=' + cible +
+                           '&filename=' + encodeURIComponent(fichier.nom);
+
+            actions.append(
+                bouton('Télécharger', '', () => {
+                    window.location.href = API + '/download' + params;
+                }),
+                bouton('Partager', 'sas', () => partager(params)),
+                bouton('Supprimer', 'danger', () => supprimer(params))
+            );
+        }
+    } catch(e) { message(e.message, true); }
+}
+
+async function supprimer(params) {
+    if (!confirm('Voulez-vous supprimer ce fichier ?')) return;
+    try {
+        const data = await requete(API + '/delete' + params,
+            { method: 'DELETE' });
+        message(data.message);
+        await lister();
+    } catch(e) { message(e.message, true); }
+}
+
+async function partager(params) {
+    try {
+        const data = await requete(API + '/sas' + params);
+        const lien = document.getElementById('lien');
+        lien.href = data.lien;
+        lien.textContent = data.lien;
+        message('Lien de partage valide pendant 15 minutes.');
+    } catch(e) { message(e.message, true); }
+}
+
+lister();
+</script>
+</body>
+</html>
